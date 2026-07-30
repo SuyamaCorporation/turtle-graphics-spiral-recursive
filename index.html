@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>タートルグラフィクス：スパイラル再帰描画</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col">
+<div class="max-w-5xl mx-auto p-4 w-full">
+  <h1 class="text-2xl font-bold text-center mb-2 text-cyan-300">🐢 タートルグラフィクス：スパイラル再帰描画</h1>
+  <p class="text-center text-gray-400 text-sm mb-4">タートルコマンドのアニメーション描画</p>
+
+  <!-- Controls -->
+  <div class="bg-gray-800 rounded-xl p-4 mb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1" for="preset">プリセット</label>
+      <select id="preset" class="w-full bg-gray-700 rounded px-2 py-2 text-sm" aria-label="プリセット選択" onchange="loadPreset()">
+        <option value="spiral">🌀 スパイラル</option>
+        <option value="star">⭐ 星</option>
+        <option value="tree">🌳 フラクタル木</option>
+        <option value="hilbert">📐 ヒルベルト</option>
+        <option value="rose">🌹 ローズ</option>
+        <option value="hexagon">⬡ 六角形</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1" for="angleP">角度: <span id="anglePVal" class="text-yellow-300">91°</span></label>
+      <input type="range" id="angleP" min="1" max="180" value="91" class="w-full"
+        aria-label="角度" oninput="document.getElementById('anglePVal').textContent=this.value+'°'">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1" for="stepP">ステップ: <span id="stepPVal" class="text-blue-300">5</span></label>
+      <input type="range" id="stepP" min="1" max="30" value="5" class="w-full"
+        aria-label="ステップ長" oninput="document.getElementById('stepPVal').textContent=this.value">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1" for="itersP">反復数: <span id="itersPVal" class="text-green-300">200</span></label>
+      <input type="range" id="itersP" min="10" max="500" value="200" class="w-full"
+        aria-label="反復数" oninput="document.getElementById('itersPVal').textContent=this.value">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1" for="speedP">速度: <span id="speedPVal" class="text-purple-300">中</span></label>
+      <input type="range" id="speedP" min="1" max="5" value="3" class="w-full"
+        aria-label="描画速度" oninput="updateSpeedLabel()">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1" for="colorP">カラー</label>
+      <select id="colorP" class="w-full bg-gray-700 rounded px-2 py-1 text-sm" aria-label="カラー">
+        <option value="rainbow">🌈 虹</option>
+        <option value="cyan">💠 シアン</option>
+        <option value="fire">🔥 炎</option>
+        <option value="mono">⬜ 白</option>
+      </select>
+    </div>
+    <div class="flex gap-2 items-end">
+      <button id="playBtn" onclick="togglePlay()" class="flex-1 py-2 rounded bg-cyan-700 hover:bg-cyan-600 font-bold text-sm" aria-label="再生/停止">▶ 再生</button>
+      <button onclick="resetDraw()" class="py-2 px-3 rounded bg-gray-600 hover:bg-gray-500 font-bold text-sm" aria-label="リセット">↺</button>
+    </div>
+    <div class="flex items-end">
+      <button onclick="saveImage()" class="w-full py-2 rounded bg-gray-600 hover:bg-gray-500 font-bold text-sm" aria-label="PNG保存">💾 PNG保存</button>
+    </div>
+  </div>
+
+  <!-- Canvas -->
+  <canvas id="canvas" class="w-full rounded-xl block" style="max-height:500px; background:#020818;" aria-label="タートルグラフィクスキャンバス"></canvas>
+
+  <div id="statusBar" class="mt-2 text-center text-gray-500 text-xs">▶ 再生ボタンで描画開始</div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+let animId = null;
+let isPlaying = false;
+let commands = [];
+let cmdIndex = 0;
+let turtle = { x:0, y:0, angle:0 };
+let stack = [];
+let batchSize = 5;
+
+const PRESETS = {
+  spiral: { angle:91, step:5, iters:200, gen:'spiral' },
+  star:   { angle:144, step:8, iters:250, gen:'star' },
+  tree:   { angle:25, step:6, iters:6, gen:'tree' },
+  hilbert:{ angle:90, step:8, iters:4, gen:'hilbert' },
+  rose:   { angle:5, step:3, iters:360, gen:'rose' },
+  hexagon:{ angle:60, step:8, iters:300, gen:'hexagon' },
+};
+
+function updateSpeedLabel() {
+  const v = parseInt(document.getElementById('speedP').value);
+  const labels = ['','最遅','遅','中','速','最速'];
+  document.getElementById('speedPVal').textContent = labels[v];
+  batchSize = [0,1,3,8,20,60][v];
+}
+
+function loadPreset() {
+  const p = PRESETS[document.getElementById('preset').value] || PRESETS.spiral;
+  document.getElementById('angleP').value = p.angle;
+  document.getElementById('anglePVal').textContent = p.angle+'°';
+  document.getElementById('stepP').value = p.step;
+  document.getElementById('stepPVal').textContent = p.step;
+  if (p.iters) {
+    document.getElementById('itersP').value = p.iters;
+    document.getElementById('itersPVal').textContent = p.iters;
+  }
+}
+
+function generateCommands() {
+  const preset = document.getElementById('preset').value;
+  const angle = parseFloat(document.getElementById('angleP').value);
+  const step = parseFloat(document.getElementById('stepP').value);
+  const iters = parseInt(document.getElementById('itersP').value);
+  const cmds = [];
+
+  function fd(n=step) { cmds.push({type:'fd',n}); }
+  function rt(a=angle) { cmds.push({type:'rt',a}); }
+  function lt(a=angle) { cmds.push({type:'lt',a}); }
+  function push_() { cmds.push({type:'push'}); }
+  function pop_() { cmds.push({type:'pop'}); }
+
+  switch(preset) {
+    case 'spiral':
+      for (let i=0; i<iters; i++) { fd(i*0.15+1); rt(); }
+      break;
+    case 'star':
+      for (let i=0; i<iters; i++) { fd(); rt(); fd(step*0.5); lt(72); }
+      break;
+    case 'tree': {
+      function branch(len, depth) {
+        if (depth===0 || len<2) return;
+        fd(len);
+        push_(); lt(); branch(len*0.7, depth-1); pop_();
+        push_(); rt(); branch(len*0.7, depth-1); pop_();
+        fd(-len); // backtrack
+      }
+      branch(step*8, iters);
+      break;
+    }
+    case 'hilbert': {
+      function H(level, angle_) {
+        if (level===0) return;
+        rt(angle_); H(level-1,-angle_); fd(); lt(angle_); H(level-1,angle_); fd(); H(level-1,angle_); lt(angle_); fd(); H(level-1,-angle_); rt(angle_);
+      }
+      H(iters, angle);
+      break;
+    }
+    case 'rose':
+      for (let i=0; i<iters; i++) { fd(Math.abs(Math.sin(i * Math.PI/10)) * step * 2 + 1); rt(); }
+      break;
+    case 'hexagon':
+      for (let rep=0; rep<iters/6; rep++) {
+        for (let i=0; i<6; i++) { fd(); rt(); }
+        rt(2);
+      }
+      break;
+  }
+  return cmds;
+}
+
+function resizeCanvas() {
+  canvas.width = Math.min(canvas.parentElement.clientWidth - 32, 1000);
+  canvas.height = Math.min(canvas.width * 0.6, 500);
+}
+
+function getColor(t) {
+  const mode = document.getElementById('colorP').value;
+  switch(mode) {
+    case 'rainbow': return `hsl(${t*360},100%,60%)`;
+    case 'cyan': return `hsl(${180+t*40},90%,${50+t*15}%)`;
+    case 'fire': return `hsl(${t*60},100%,${50+t*10}%)`;
+    case 'mono': return '#e5e7eb';
+  }
+}
+
+function resetDraw() {
+  isPlaying = false;
+  cancelAnimationFrame(animId);
+  document.getElementById('playBtn').textContent = '▶ 再生';
+  resizeCanvas();
+  ctx.fillStyle = '#020818';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  commands = generateCommands();
+  cmdIndex = 0;
+  turtle = { x: canvas.width/2, y: canvas.height*0.7, angle: -Math.PI/2 };
+  stack = [];
+  document.getElementById('statusBar').textContent = `コマンド数: ${commands.length.toLocaleString()} | ▶ 再生ボタンで描画開始`;
+}
+
+function togglePlay() {
+  if (isPlaying) {
+    isPlaying = false;
+    cancelAnimationFrame(animId);
+    document.getElementById('playBtn').textContent = '▶ 再生';
+  } else {
+    if (cmdIndex === 0) resetDraw();
+    isPlaying = true;
+    document.getElementById('playBtn').textContent = '⏸ 停止';
+    animate();
+  }
+}
+
+function animate() {
+  if (!isPlaying) return;
+  updateSpeedLabel();
+  const total = commands.length;
+  for (let b=0; b<batchSize && cmdIndex<total; b++, cmdIndex++) {
+    const cmd = commands[cmdIndex];
+    const t = cmdIndex / total;
+    ctx.strokeStyle = getColor(t);
+    ctx.lineWidth = 1;
+    if (cmd.type==='fd') {
+      const nx = turtle.x + Math.cos(turtle.angle)*cmd.n;
+      const ny = turtle.y + Math.sin(turtle.angle)*cmd.n;
+      if (cmd.n < 0) {
+        turtle.x = nx; turtle.y = ny;
+      } else {
+        ctx.beginPath(); ctx.moveTo(turtle.x,turtle.y); ctx.lineTo(nx,ny); ctx.stroke();
+        turtle.x = nx; turtle.y = ny;
+      }
+    } else if (cmd.type==='rt') { turtle.angle += cmd.a * Math.PI/180; }
+    else if (cmd.type==='lt') { turtle.angle -= cmd.a * Math.PI/180; }
+    else if (cmd.type==='push') { stack.push({...turtle}); }
+    else if (cmd.type==='pop') { const s=stack.pop(); if(s){turtle.x=s.x;turtle.y=s.y;turtle.angle=s.angle;} }
+  }
+  document.getElementById('statusBar').textContent = `描画中: ${cmdIndex} / ${total}`;
+  if (cmdIndex < total) {
+    animId = requestAnimationFrame(animate);
+  } else {
+    isPlaying = false;
+    document.getElementById('playBtn').textContent = '▶ 再生';
+    document.getElementById('statusBar').textContent = '✅ 描画完了';
+  }
+}
+
+function saveImage() {
+  const link = document.createElement('a');
+  link.download = `turtle-${document.getElementById('preset').value}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+loadPreset();
+resizeCanvas();
+ctx.fillStyle = '#020818';
+ctx.fillRect(0,0,canvas.width,canvas.height);
+updateSpeedLabel();
+</script>
+</body>
+</html>
